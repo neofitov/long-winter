@@ -117,7 +117,7 @@ export function createGuide({ w, hud, scene, getSel, setHold, track, wake, newGa
   }
   // the panel: at the top, under the cards, over the attic (2026-12-07, Oleg: "show the guide text on top there is room on
   // the second floor because first floor hides the characters"); at the bottom while a menu would be under it
-  let panelKey = '';
+  let panelKey = '', panelDx = 0;
   function showPanel(s) {
     const key = `${s.title}|${s.say}|${s.n}|${mode}`;
     if (key === panelKey && panel.classList.contains('on')) return;
@@ -142,6 +142,38 @@ export function createGuide({ w, hud, scene, getSel, setHold, track, wake, newGa
     const under = innerHeight < 600 || (m && m.top < y + h + 6 && m.bottom > y) || (t && t.width && t.top - 60 < y + h && t.bottom > y);
     panel.classList.toggle('low', !!under);
     panel.style.top = under ? '' : `${y.toFixed(0)}px`;
+    // (low, it steps aside from a thing's button and its word under it: at 821x462 it hid the downstairs build spot's
+    // Build, release QA UI-3, 2026-12-22; the smallest step left or right that clears them, the quest chip and the diary)
+    let dx = 0;
+    if (under) {
+      const r = panel.getBoundingClientRect(), x0 = r.left - panelDx, pw = r.width;
+      const boxes = [];
+      for (const el of document.querySelectorAll('.act, .qchip, .diarybtn, .soundbtn')) {
+        if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+        let b = el.getBoundingClientRect();
+        if (!b.width) continue;
+        b = { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+        for (const c of el.querySelectorAll('.lbl, .grow')) {
+          const q = c.getBoundingClientRect();
+          if (!q.width) continue;
+          b.left = Math.min(b.left, q.left);
+          b.right = Math.max(b.right, q.right);
+          b.bottom = Math.max(b.bottom, q.bottom);
+        }
+        if (b.bottom > r.top - 4 && b.top < r.bottom) boxes.push(b);
+      }
+      const clear = (d) => boxes.every((b) => b.right + 6 <= x0 + d || b.left - 6 >= x0 + d + pw);
+      if (!clear(0)) {
+        const tries = [];
+        for (const b of boxes) tries.push(b.left - 6 - pw - x0, b.right + 6 - x0);
+        const ok = tries.filter((d) => x0 + d >= 8 && x0 + d + pw <= innerWidth - 8 && clear(d)).sort((a, b) => Math.abs(a) - Math.abs(b));
+        if (ok.length) dx = Math.round(ok[0]);
+      }
+    }
+    if (dx !== panelDx) {
+      panelDx = dx;
+      panel.style.marginLeft = dx ? `${dx}px` : '';
+    }
   }
   // the tour through the first quests, from a new winter (or a winter left in the middle of it)
   function start() {
