@@ -31,18 +31,37 @@ export function setStats(on) {
   set('lw.optout', on ? '0' : '1');
   if (!on) queue = [];
 }
+// (the page's first lines, index.html, may have made the id already for their page_open, and the session's: the same here)
 let uid = get('lw.uid');
-const returning = !!uid;
+const returning = !!uid && !window.LW_NEW;
 if (!uid) {
   uid = rid();
   set('lw.uid', uid);
   set('lw.first', String(Date.now()));
 }
-const firstSeen = Number(get('lw.first')) || Date.now();
-const sid = rid();
+const sid = window.LW_SID || rid();
 const started = performance.now();
 const device = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100) ? 'mobile' : 'desktop';
 let queue = [];
+// retention, as CrazyGames counts it: calendar days (UTC) since the first play, not 24-hour spans; this browser's session
+// number, hours since its last session and the days it has played on (2026-12-22, docs/analytics-plan.md)
+const utcDay = (t) => Math.floor(t / 86400000);
+if (!get('lw.d0')) set('lw.d0', String(utcDay(Number(get('lw.first')) || Date.now())));
+const today = utcDay(Date.now()), dayNum = Math.max(0, today - Number(get('lw.d0')));
+const sn = (Number(get('lw.sn')) || 0) + 1;
+set('lw.sn', String(sn));
+const lastT = Number(get('lw.lastT')) || 0;
+let dp = Number(get('lw.dp')) || 0;
+if (get('lw.lastDay') !== String(today)) {
+  dp++;
+  set('lw.dp', String(dp));
+  set('lw.lastDay', String(today));
+}
+// (our own browsers, marked with ?stats=me (?stats=notme undoes it), and where it's played: CrazyGames, our web link)
+if (/[?&]stats=me\b/.test(location.search)) set('lw.me', '1');
+if (/[?&]stats=notme\b/.test(location.search)) set('lw.me', '0');
+const me = get('lw.me') === '1';
+const host = /crazygames/i.test(location.hostname) ? 'cg' : /github\.io$/i.test(location.hostname) ? 'gh' : LOCAL ? 'local' : 'other';
 
 export function track(name, data = {}) {
   if (optout) return;
@@ -52,8 +71,9 @@ export function track(name, data = {}) {
 
 export function flush(final = false) {
   if (!queue.length) return;
-  const batch = { uid, sid, v: VERSION, device, day: Math.floor((Date.now() - firstSeen) / 86400000), events: queue };
+  const batch = { uid, sid, v: VERSION, device, day: dayNum, events: queue };
   queue = [];
+  set('lw.lastT', String(Date.now()));
   if (!ENDPOINT) {
     try {
       const kept = JSON.parse(sessionStorage.getItem('lw.events') || '[]');
@@ -70,24 +90,41 @@ export function flush(final = false) {
 // Time on the game with its tab in view, as CrazyGames counts a play's time (a switched-away tab pauses it): the marks
 // their gameplay funnel and conversion use, once a session each (play_1min: conversion; play_10min: the funnel's 10+ min
 // step and the play time "success" line; play_30min), and the total in session_end (2026-12-08, docs/kpi-slices.md)
-let visible = 0, lastTick = performance.now();
+// (from when the game is playable, as theirs starts when loading is complete, and not on through 30 minutes with no input,
+// where theirs ends; vall: in view from the page's opening, loading too: 2026-12-22, docs/analytics-plan.md)
+let visible = 0, visAll = 0, lastTick = performance.now(), playable = false, lastInput = performance.now();
+const IDLE_END = 30 * 60 * 1000;
+export const markPlayable = () => { playable = true; lastInput = performance.now(); };
+export const noteInput = () => { lastInput = performance.now(); };
+addEventListener('pointerdown', noteInput, true);
+addEventListener('keydown', noteInput, true);
 const MARKS = [[60, 'play_1min'], [600, 'play_10min'], [1800, 'play_30min']];
 function tick() {
   const now = performance.now();
-  if (document.visibilityState === 'visible') visible += (now - lastTick) / 1000;
+  if (document.visibilityState === 'visible') {
+    visAll += (now - lastTick) / 1000;
+    if (playable && now - lastInput < IDLE_END) visible += (now - lastTick) / 1000;
+  }
   lastTick = now;
   while (MARKS.length && visible >= MARKS[0][0]) track(MARKS.shift()[1]);
 }
 export const visibleSec = () => (tick(), visible);
+export const idleSec = () => (performance.now() - lastInput) / 1000;
 
 // (the frame's size: the small frames' troubles show by it; 2026-12-13)
-track('session_start', { returning, w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: Math.round((devicePixelRatio || 1) * 100) / 100 });
+// (and the retention's: session number, hours since the last, days played on; ours, where, and when the scripts came in)
+track('session_start', { returning, sn, gap: lastT ? +((Date.now() - lastT) / 3600000).toFixed(1) : -1, dp, ...(me ? { me: 1 } : {}), host,
+  w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: Math.round((devicePixelRatio || 1) * 100) / 100, nav: +(started / 1000).toFixed(1) });
 
 // what the game was at when the session ended: which part of it, the quest, the day (main.js sets it): where players
 // leave, part by part (2026-12-13, Oleg: "do we have the proper stat system build to measure players on all parts")
 let context = () => ({});
 export const setContext = (fn) => { context = fn; };
 const where = () => { try { return context() || {}; } catch { return {}; } };
+// and what was going on as they left, for the why (main.js): idle, progress, a long job, the quest up, needs, the wolf, dead
+// taps, the last refusal, the frame rate: its own event, as an event keeps 12 fields (2026-12-22, docs/analytics-plan.md)
+let leaving = () => ({});
+export const setLeave = (fn) => { leaving = fn; };
 
 // errors on real players' screens (only our tests caught them before): the first few a session, short (2026-12-13)
 let errors = 0;
@@ -109,7 +146,8 @@ const endSession = () => {
   if (ended) return;
   ended = true;
   tick();
-  track('session_end', { vis: Math.round(visible), ...where() });
+  try { track('leave', { ...leaving() }); } catch { /* the leave context is extra */ }
+  track('session_end', { vis: Math.round(visible), vall: Math.round(visAll), ...where() });
   flush(true);
 };
 addEventListener('pagehide', endSession);

@@ -7,6 +7,31 @@
   <meta name="theme-color" content="#0b1630">
   <!-- The Long Winter: the release build (tools/release.mjs) -->
   <title>The Long Winter</title>
+  <script>
+    // the page opened: sent at once, before any script or model loads, so a visit that leaves while it loads is counted,
+    // CrazyGames' conversion's own first step (2026-12-22, docs/analytics-plan.md); the same rules as src/lib/stats.js:
+    // nothing from local copies or ?playtest unless ?stats=live, nothing once the player has switched it off; the build is
+    // stamped here by tools/release.mjs
+    (function () {
+      try {
+        var loc = location, local = !loc.hostname || /^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(loc.hostname) || /[?&]playtest\b/.test(loc.search);
+        if (local && !/[?&]stats=live\b/.test(loc.search)) return;
+        var st = localStorage;
+        if (st.getItem('lw.optout') === '1') return;
+        var rid = function () { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); };
+        var uid = st.getItem('lw.uid');
+        if (!uid) { uid = rid(); st.setItem('lw.uid', uid); st.setItem('lw.first', String(Date.now())); window.LW_NEW = true; }
+        window.LW_SID = rid();
+        var d0 = Number(st.getItem('lw.d0')) || Math.floor((Number(st.getItem('lw.first')) || Date.now()) / 86400000);
+        var host = /crazygames/i.test(loc.hostname) ? 'cg' : /github\.io$/i.test(loc.hostname) ? 'gh' : 'other';
+        var mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
+        var body = JSON.stringify({ uid: uid, sid: window.LW_SID, v: 'c147934-1222', device: mobile ? 'mobile' : 'desktop',
+          day: Math.max(0, Math.floor(Date.now() / 86400000) - d0), events: [{ e: 'page_open', s: 0, host: host, me: st.getItem('lw.me') === '1' ? 1 : 0 }] });
+        var url = 'https://lw-stats.neofitov.workers.dev/e';
+        if (!(navigator.sendBeacon && navigator.sendBeacon(url, body))) fetch(url, { method: 'POST', body: body, keepalive: true, headers: { 'content-type': 'text/plain' } });
+      } catch (e) { /* storage blocked: no statistics */ }
+    })();
+  </script>
   <!-- three.js (MIT) is in vendor/three; nothing loads from outside -->
   <script>
     // ?playtest and ?silent (simulated players and checks) make no sound at all; ?audible plays all the same (QA's live

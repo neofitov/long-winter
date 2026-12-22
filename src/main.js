@@ -7,14 +7,14 @@
 // LW.run(ms)), ?fast=N (time runs N times faster, for checks), ?storm (a snowstorm starts now, for checks; taken off the
 // address once given).
 // Debug hook: window.LW = { w, run(ms), order(o), goal(), state(), events() }.
-import { createWorld, step, order, orderPerson, goal, snapshot, phaseOf, howOf, plan, spotOpen, spotBuildable, thingFloor, PEOPLE, personOf, sleeperIn, freeBed, hearthLack, eatLack, drinkLack, startStorm, dayOf, inside, thingX } from './sim/world.js';
+import { createWorld, step, order, orderPerson, goal, snapshot, phaseOf, howOf, plan, spotOpen, spotBuildable, thingFloor, PEOPLE, personOf, sleeperIn, freeBed, hearthLack, eatLack, drinkLack, startStorm, dayOf, inside, thingX, wolfAtHouse } from './sim/world.js';
 import { CFG } from './config.js';
 import { createScene } from './view/scene.js';
 import { createHud } from './view/hud.js';
-import { track, flush, setContext } from './lib/stats.js';
+import { track, flush, setContext, setLeave, markPlayable, idleSec } from './lib/stats.js';
 import * as sound from './view/sound.js';
 import { cursor, VERB, pic, bedPic, skyPic, calendarPic } from './view/icons.js';
-import { questTick, OPENING, TITLE, guideQuest, openQuests, END_TALE, CHAPTER, pace } from './sim/quests.js';
+import { questTick, OPENING, TITLE, guideQuest, openQuests, END_TALE, CHAPTER, pace, currentQuest } from './sim/quests.js';
 import { applyPreset, PRESETS } from './sim/presets.js';
 import { botTick } from './sim/bot.js';
 import { createGuide } from './view/guide.js';
@@ -134,7 +134,7 @@ addEventListener('keydown', (e) => {
   if (hold.intro || hold.diary || hold.card) return;
   if (keys.has(k)) return;
   keys.add(k);
-  if (['a', 'd', 'arrowleft', 'arrowright'].includes(k)) orderPerson(w, sel, { dir: keyDir() });
+  if (['a', 'd', 'arrowleft', 'arrowright'].includes(k)) act('key', k === 'a' || k === 'arrowleft' ? 'left' : 'right', () => orderPerson(w, sel, { dir: keyDir() }));
 });
 addEventListener('keyup', (e) => {
   keys.delete(e.key.toLowerCase());
@@ -345,6 +345,8 @@ let shown = 0;
   veil.classList.add('off');
   setTimeout(() => veil.remove(), 600);
   hold.load = false;
+  // (the play's clock starts now, as CrazyGames' starts when loading is complete: src/lib/stats.js)
+  markPlayable();
   // (Travel taken and the tab closed or reloaded in the 4.5 s before the end screen: it shows now, with game_finished;
   // nothing reopened it, and Travel can't be taken again: 2026-12-22, QA PROGRESS-1 / STATS-3)
   if (w.done.travelled && !w.endSeen) setTimeout(openEnd, 800);
@@ -444,6 +446,61 @@ hud.onBuild = (what, spot) => {
   plan(w, spot, what);
   order(w, { use: `spot:${spot}` });
 };
+// --- the player's actions, for the statistics: every tap, button, card, switch, key and drag, what it was at and what
+// came of it (ok; no_<why>, refused; none, nothing happened; short, a card that can't be had), the game's clock, and a tap's
+// screen cell (6 across, 4 down); and what was going on as they left (2026-12-22, Oleg: "so we know exactly what each player
+// did, what he build, where he clicket etc and where he left and assume why": docs/analytics-plan.md) ---
+const ACT = { dead: [], ref: '' };
+const cellOf = (x, y) => `${Math.min(5, Math.max(0, Math.floor((x / innerWidth) * 6)))}${Math.min(3, Math.max(0, Math.floor((y / innerHeight) * 4)))}`;
+const actSnap = () => { const p = personOf(w, sel); return JSON.stringify([sel, p.order, p.task && p.task.id, menuWalk && menuWalk.id, !!document.querySelector('.build.on')]); };
+function act(a, t, fn, extra = {}) {
+  const n = w.events.length, before = actSnap();
+  try {
+    return fn ? fn() : undefined;
+  } finally {
+    const ref = w.events.slice(n).find((e) => e.type === 'refuse');
+    const r = ref ? `no_${ref.why}` : extra.r || (fn && actSnap() === before ? 'none' : 'ok');
+    if (ref) ACT.ref = String(ref.why);
+    if (r !== 'ok') ACT.dead.push(performance.now());
+    while (ACT.dead.length > 30) ACT.dead.shift();
+    const { r: _r, ...more } = extra;
+    track('act', { w: sel, a, t: String(t ?? '').slice(0, 30), r, g: Math.round(w.played), ...more });
+  }
+}
+const wrapHud = (name, a, target) => { const f = hud[name]; hud[name] = (...args) => act(a, target(...args), () => f(...args)); };
+wrapHud('onUse', 'btn', (id) => id);
+wrapHud('onHome', 'home', (who) => who);
+wrapHud('onSelect', 'select', (who) => who);
+wrapHud('onHearth', 'card', (how) => `hearth:${how}`);
+wrapHud('onCraft', 'card', (how) => `bench:${how}`);
+wrapHud('onEat', 'card', (food) => `table:${food}`);
+wrapHud('onSplit', 'card', () => 'block:split');
+wrapHud('onBuild', 'card', (what, spot) => `build:${what}${spot ? `@${spot}` : ''}`);
+{
+  const f = hud.onShort;
+  hud.onShort = (at, what) => { f(at, what); act('card', `${at || ''}:${what || ''}`, null, { r: 'short' }); };
+}
+// (frames: how long each takes while the game is on screen and playing, for the frame rate players really get)
+const FR = { n: 0, slow: 0, b: new Array(21).fill(0) };
+const noteFrame = (ms) => { FR.n++; if (ms > 50) FR.slow++; FR.b[Math.min(20, Math.floor(ms / 5))]++; };
+const fpsMedian = () => { let k = 0; for (let i = 0; i < FR.b.length; i++) { k += FR.b[i]; if (k >= FR.n / 2) return FR.n ? Math.round(1000 / (i * 5 + 2.5)) : 0; } return 0; };
+const worstNeed = () => {
+  let best = '', top = 0;
+  for (const who of PEOPLE) {
+    const p = personOf(w, who);
+    if (p.warmth < CFG.auto.freezing && top < 4) { best = `${who}:cold`; top = 4; }
+    for (const k of ['hunger', 'thirst', 'tired']) if (p.needs[k] > top) { top = p.needs[k]; best = `${who}:${k}${p.needs[k]}`; }
+  }
+  return top >= 2 ? best : '';
+};
+setLeave(() => {
+  const now = performance.now(), cq = currentQuest(w), at = Object.values(w.done).filter(Number.isFinite);
+  const job = w.rifleFix.paid && w.rifleFix.t < CFG.rifle.sec ? `rifle${Math.round((100 * w.rifleFix.t) / CFG.rifle.sec)}`
+    : w.jacket.paid && !w.jacket.done ? `jacket${Math.round((100 * w.jacket.t) / CFG.jacket.sec)}` : '';
+  return { idle: Math.round(idleSec()), prog: Math.round(w.played - (at.length ? Math.max(...at) : 0)), job, offer: cq ? cq.id : '', need: worstNeed(),
+    wolf: w.wolf.gone ? 'gone' : wolfAtHouse(w) ? 'house' : w.wolf.mode || '', dead: ACT.dead.filter((t) => now - t < 60000).length, ref: ACT.ref,
+    fps: fpsMedian(), slow: FR.n ? Math.round((100 * FR.slow) / FR.n) : 0, sel };
+});
 // the mouse over a thing that can be used: it glows warm and the cursor turns into its action (This War of Mine)
 const canvas = document.getElementById('game');
 // (no magnifying glass, text selection or long-press menu on a phone: the phone's own touch gestures on the game's view are
@@ -462,14 +519,22 @@ canvas.addEventListener('pointerup', (e) => {
   if (!press || press.id !== e.pointerId) return;
   const p = press;
   press = null;
-  if (p.moved) canvas.style.cursor = '';
-  else tapAt(p.x, p.y);
+  if (p.moved) {
+    canvas.style.cursor = '';
+    act('drag', '', null, { px: Math.round(p.lastX - p.x) });
+  } else tapAt(p.x, p.y);
 });
 canvas.addEventListener('pointercancel', () => { press = null; });
 // (the mouse wheel looks around too)
+// (a spin of the wheel is one action in the statistics, however many steps)
+let wheelT = null, wheelSum = 0;
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  scene.panBy(-(Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY));
+  const d = -(Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+  scene.panBy(d);
+  wheelSum += d;
+  clearTimeout(wheelT);
+  wheelT = setTimeout(() => { act('wheel', '', null, { px: Math.round(wheelSum) }); wheelSum = 0; }, 800);
 }, { passive: false });
 canvas.addEventListener('pointermove', (e) => {
   if (press && press.id === e.pointerId) {
@@ -521,19 +586,20 @@ function howFor(id) {
 // used them (slice D round 2), and it read as a bug: a tap below the fireplace or the block set them to it, and walking past
 // the table or the barrel they ate or drank: 2026-12-12, Oleg, his first play from ?preset=tour-done)
 function tapAt(x, y) {
-  const hit = scene.pick(x, y, sel);
-  if (!hit) return;
+  const hit = scene.pick(x, y, sel), c = cellOf(x, y);
+  // (a tap on nothing at all: a dead tap, for the statistics)
+  if (!hit) return act('tap', 'nothing', null, { r: 'none', c });
   // (a tap on someone in the room selects them, as in This War of Mine: 2026-12-05, Oleg's "ana first move caused both
   // her and luka to move": a tap on Ana sent Luka walking over to her. The one selected is passed through, so a tap on
   // Luka standing at the hearth still uses the hearth.)
-  if (PEOPLE.includes(hit.id)) return select(hit.id);
-  if (hit.id) use(hit.id);
+  if (PEOPLE.includes(hit.id)) return act('select', hit.id, () => select(hit.id), { c });
+  if (hit.id) act('use', hit.id, () => use(hit.id), { c });
   // (a tap in the doorway is through the door: the door stands edge-on in the side view, a sliver a tap rarely hits, and a
   // walk to the doorway left them standing in it: the rerun play test, 2026-12-08)
   // (only from the other side of it: a tap on the snow just outside, by someone outside, walked them back in: a day 2
   // tester, 2026-12-19)
-  else if (!hit.floor && Math.abs(hit.x - A.door) < 1 && inside(hit.x) !== inside(personOf(w, sel).x)) use('door');
-  else orderPerson(w, sel, { x: hit.x, floor: hit.floor });
+  else if (!hit.floor && Math.abs(hit.x - A.door) < 1 && inside(hit.x) !== inside(personOf(w, sel).x)) act('use', 'door', () => use('door'), { c });
+  else act('walk', hit.floor ? 'attic' : inside(hit.x) ? 'in' : 'out', () => orderPerson(w, sel, { x: hit.x, floor: hit.floor }), { c, x: Math.round(hit.x) });
 }
 
 // --- what happened: statistics and the overlay's moments ---
@@ -607,6 +673,7 @@ function frame(now) {
     return requestAnimationFrame(frame);
   }
   if (smoke) smokeFrame(now - last);
+  if (!held() && document.visibilityState === 'visible' && now - last > 0 && now - last < 1000) noteFrame(now - last);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!playtest && !held()) tick(dt * fast);
