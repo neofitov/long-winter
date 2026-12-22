@@ -25,8 +25,8 @@
         var d0 = Number(st.getItem('lw.d0')) || Math.floor((Number(st.getItem('lw.first')) || Date.now()) / 86400000);
         var host = /crazygames/i.test(loc.hostname) ? 'cg' : /github\.io$/i.test(loc.hostname) ? 'gh' : 'other';
         var mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
-        var body = JSON.stringify({ uid: uid, sid: window.LW_SID, v: 'c147934-1222', device: mobile ? 'mobile' : 'desktop',
-          day: Math.max(0, Math.floor(Date.now() / 86400000) - d0), events: [{ e: 'page_open', s: 0, host: host, me: st.getItem('lw.me') === '1' ? 1 : 0 }] });
+        var body = JSON.stringify({ uid: uid, sid: window.LW_SID, v: 'de89435-1222', device: mobile ? 'mobile' : 'desktop',
+          day: Math.max(0, Math.floor(Date.now() / 86400000) - d0), events: [{ e: 'page_open', s: 0, host: host }] });
         var url = 'https://lw-stats.neofitov.workers.dev/e';
         if (!(navigator.sendBeacon && navigator.sendBeacon(url, body))) fetch(url, { method: 'POST', body: body, keepalive: true, headers: { 'content-type': 'text/plain' } });
       } catch (e) { /* storage blocked: no statistics */ }

@@ -57,10 +57,9 @@ if (get('lw.lastDay') !== String(today)) {
   set('lw.dp', String(dp));
   set('lw.lastDay', String(today));
 }
-// (our own browsers, marked with ?stats=me (?stats=notme undoes it), and where it's played: CrazyGames, our web link)
-if (/[?&]stats=me\b/.test(location.search)) set('lw.me', '1');
-if (/[?&]stats=notme\b/.test(location.search)) set('lw.me', '0');
-const me = get('lw.me') === '1';
+// (this browser's number, shown in the diary's Help: Oleg's own are left out of the numbers by it, stats/digest.js; and
+// where it's played: CrazyGames, our web link)
+export const playerId = () => uid;
 const host = /crazygames/i.test(location.hostname) ? 'cg' : /github\.io$/i.test(location.hostname) ? 'gh' : LOCAL ? 'local' : 'other';
 
 export function track(name, data = {}) {
@@ -112,8 +111,8 @@ export const visibleSec = () => (tick(), visible);
 export const idleSec = () => (performance.now() - lastInput) / 1000;
 
 // (the frame's size: the small frames' troubles show by it; 2026-12-13)
-// (and the retention's: session number, hours since the last, days played on; ours, where, and when the scripts came in)
-track('session_start', { returning, sn, gap: lastT ? +((Date.now() - lastT) / 3600000).toFixed(1) : -1, dp, ...(me ? { me: 1 } : {}), host,
+// (and the retention's: session number, hours since the last, days played on; where, and when the scripts came in)
+track('session_start', { returning, sn, gap: lastT ? +((Date.now() - lastT) / 3600000).toFixed(1) : -1, dp, host,
   w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: Math.round((devicePixelRatio || 1) * 100) / 100, nav: +(started / 1000).toFixed(1) });
 
 // what the game was at when the session ended: which part of it, the quest, the day (main.js sets it): where players

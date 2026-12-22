@@ -16,7 +16,7 @@ import { personOf, PEOPLE, chilled, inside } from '../sim/world.js';
 import { pic } from './icons.js';
 import { words } from './words.js';
 import { CFG } from '../config.js';
-import { statsOn, setStats } from '../lib/stats.js';
+import { statsOn, setStats, playerId } from '../lib/stats.js';
 
 const NAME = { hero: 'Luka', ana: 'Ana', pip: 'Pip' };
 // what the tip under the arrow says to tap, for each thing's button
@@ -565,7 +565,8 @@ export function createGuide({ w, hud, scene, getSel, setHold, track, wake, newGa
       <h3 id="d-privacy">Your privacy</h3><p class="d-soft">To learn where players get stuck, the game sends us, its makers, anonymous play statistics:
       a random number for this browser, what happens in the game, and the country. No names, no e-mail, no IP address, and
       nothing is shared or sold. You can turn them off here.</p>
-      <button class="d-stats">Anonymous statistics: <b>${statsOn() ? 'On' : 'Off'}</b></button>`);
+      <button class="d-stats">Anonymous statistics: <b>${statsOn() ? 'On' : 'Off'}</b></button>
+      <p class="d-soft">This browser's number: <b class="d-id">${playerId()}</b></p>`);
   }
   function render() {
     const body = tab === 'quests' ? questsHtml() : tab === 'help' ? helpHtml() : storyHtml();
