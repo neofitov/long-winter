@@ -9,6 +9,7 @@ import { loadHousehold, giveTool, giveShovel, gripShovel, loadAnimal, giveGun, g
 import { buildWorld, toonMat, kit, makeHare, W, D, F, FLOOR, ATTIC_Y, STAIR_Z, SPOT_Z } from './lodge.js';
 import { makeQuilt } from './quilt.js';
 import { findables } from '../sim/quests.js';
+import { bloodOn } from '../lib/channel.js';
 import * as sound from './sound.js';
 
 const A = CFG.at;
@@ -569,7 +570,14 @@ export function createScene(canvas) {
     drops.push(m);
   }
   let trailT = 0, trailNext = 0;
+  // (blood switched off, by the player or for the place the game is on: the hit shows by the snow knocked off its coat, with
+  // its yelp and its turn; what was already on the snow goes: 2026-12-23, src/channels.js)
   function bleed() {
+    if (!bloodOn()) {
+      const W = beasts.wolf.g.position;
+      snowPuff(W.x + Math.sign(muzzle.x - W.x) * 1.2, W.y + 1.6, W.z + 0.5);
+      return;
+    }
     const hit = woundWolf();
     if (!hit) return;
     sprayT = 0.7;
@@ -618,6 +626,7 @@ export function createScene(canvas) {
     deerShotAt = clock;
     deerLanded = false;
     const D = beasts.deer.g;
+    if (!bloodOn()) return void snowPuff(D.position.x, D.position.y + 0.9, D.position.z + 0.3);
     sprayT = 0.6;
     for (let i = 0; i < NBLOOD; i++) {
       bloodPos.set([D.position.x, D.position.y + 0.9, D.position.z + 0.3], 3 * i);
@@ -626,6 +635,11 @@ export function createScene(canvas) {
     for (let i = 0; i < 6; i++) drop(D.position.x + jitter(0.8), D.position.z + jitter(0.4), 0.1 + Math.random() * 0.12);
   }
   function stepBlood(dt) {
+    if (!bloodOn() && (drops.length || wounds.length || sprayT > 0 || trailT > 0)) {
+      sprayT = trailT = 0;
+      drops.splice(0).forEach((m) => scene.remove(m));
+      wounds.splice(0).forEach((o) => o.parent && o.parent.remove(o));
+    }
     sprayT = Math.max(0, sprayT - dt);
     bloodSpray.visible = sprayT > 0;
     if (bloodSpray.visible) {

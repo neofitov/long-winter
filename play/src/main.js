@@ -12,6 +12,7 @@ import { CFG } from './config.js';
 import { createScene } from './view/scene.js';
 import { createHud } from './view/hud.js';
 import { track, flush, setContext, setLeave, markPlayable, idleSec } from './lib/stats.js';
+import { channel } from './lib/channel.js';
 import * as sound from './view/sound.js';
 import { cursor, VERB, pic, bedPic, skyPic, calendarPic } from './view/icons.js';
 import { questTick, OPENING, TITLE, guideQuest, openQuests, END_TALE, CHAPTER, pace, currentQuest } from './sim/quests.js';
@@ -391,7 +392,7 @@ function openIntro() {
       <p class="tale">${OPENING}</p>
       <div class="intro-people">${PEOPLE.map((k) => `<div class="ip"><img src="${hud.portraits[k] || ''}" alt=""><div><b>${PEOPLE_LINE[k][0]}</b><span class="d">${PEOPLE_LINE[k][1]}</span><span class="s">Skills: ${PEOPLE_LINE[k][2]}</span></div></div>`).join('')}</div>
       <p class="intro-goal">${GOAL}</p>
-      <p class="intro-stats">The game sends anonymous play statistics to help us make it better. You can turn them off in the diary (the book), under Help.</p>
+      ${channel.stats ? '<p class="intro-stats">The game sends anonymous play statistics to help us make it better. You can turn them off in the diary (the book), under Help.</p>' : ''}
       <div class="intro-foot"><button class="intro-go">Start</button></div></div>`;
   intro.classList.add('on');
   intro.querySelector('.intro-go').onclick = (e) => {
@@ -948,11 +949,12 @@ if (playtest) {
       return `pressed ${k} for ${ms} ms; ${clock()}`;
     },
     // the screen as the player sees it, then 2 s of looking and deciding (the game goes on meanwhile)
-    async look(name = PTC.name) {
+    // (side: the picture's longer side at most; store pictures want it whole, 1280: 2026-12-23)
+    async look(name = PTC.name, side = 900) {
       scene.update(w, 0.001);
       hud.update(w, 0.001);
       for (const a of document.getAnimations()) { try { a.finish(); } catch { /* an endless one */ } }
-      const W = innerWidth, H = innerHeight, s = Math.min(1, 900 / Math.max(W, H));
+      const W = innerWidth, H = innerHeight, s = Math.min(1, side / Math.max(W, H));
       const out = document.createElement('canvas');
       out.width = Math.round(W * s);
       out.height = Math.round(H * s);

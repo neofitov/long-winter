@@ -3,10 +3,10 @@
 // stats/worker.js; why in docs/analytics.md). Local copies (localhost) and ?playtest keep their events in this tab's
 // sessionStorage ("lw.events") instead, so tests never mix with real players; ?stats=live sends from anywhere.
 // A player can switch it off: localStorage "lw.optout" = "1".
-// (a page with no host, an iframe's srcdoc or a file, counts as local too: QA 2026-12-05, a test frame sent one event)
-// (and every private network's address, not only 192.168: QA STATS 2026-12-22)
-const LOCAL = !location.hostname || /^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname) || /[?&]playtest\b/.test(location.search);
-const ENDPOINT = LOCAL && !/[?&]stats=live\b/.test(location.search) ? null : 'https://lw-stats.neofitov.workers.dev/e';
+// Where a portal's rules forbid it (src/channels.js), nothing is kept or sent, and the build has no address to send to.
+import { channel, LOCAL, from } from './channel.js';
+const COLLECTOR = 'https://lw-stats.neofitov.workers.dev/e';
+const ENDPOINT = !channel.stats || (LOCAL && !/[?&]stats=live\b/.test(location.search)) ? null : COLLECTOR;
 // (the build: its commit, stamped by tools/stamp.mjs before an upload, so a change's before and after can be told apart;
 // 'dev' on a copy run from the repo: 2026-12-13)
 import { BUILD } from '../version.js';
@@ -22,7 +22,7 @@ const get = (k) => { try { return store && store.getItem(k); } catch { return nu
 const set = (k, v) => { try { if (store) store.setItem(k, v); } catch { /* storage blocked */ } };
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
-let optout = get('lw.optout') === '1';
+let optout = !channel.stats || get('lw.optout') === '1';
 // (the player's own switch, in the diary's Help: off, nothing more is sent, and what waits unsent is dropped; it stays
 // off in this browser: 2026-12-22, Oleg, for CrazyGames' QA row on an in-game privacy mention, as Before Dark had)
 export const statsOn = () => !optout;
@@ -58,9 +58,9 @@ if (get('lw.lastDay') !== String(today)) {
   set('lw.lastDay', String(today));
 }
 // (this browser's number, shown in the diary's Help: Oleg's own are left out of the numbers by it, stats/digest.js; and
-// where it's played: CrazyGames, our web link)
+// where it's played: src/channels.js)
 export const playerId = () => uid;
-const host = /crazygames/i.test(location.hostname) ? 'cg' : /github\.io$/i.test(location.hostname) ? 'gh' : LOCAL ? 'local' : 'other';
+const host = LOCAL ? 'local' : channel.code;
 
 export function track(name, data = {}) {
   if (optout) return;
@@ -113,7 +113,7 @@ export const idleSec = () => (performance.now() - lastInput) / 1000;
 // (the frame's size: the small frames' troubles show by it; 2026-12-13)
 // (and the retention's: session number, hours since the last, days played on; where, and when the scripts came in)
 track('session_start', { returning, sn, gap: lastT ? +((Date.now() - lastT) / 3600000).toFixed(1) : -1, dp, host,
-  w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: Math.round((devicePixelRatio || 1) * 100) / 100, nav: +(started / 1000).toFixed(1) });
+  w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: Math.round((devicePixelRatio || 1) * 100) / 100, nav: +(started / 1000).toFixed(1), ...(from ? { from } : {}) });
 
 // what the game was at when the session ended: which part of it, the quest, the day (main.js sets it): where players
 // leave, part by part (2026-12-13, Oleg: "do we have the proper stat system build to measure players on all parts")

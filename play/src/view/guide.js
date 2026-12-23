@@ -17,6 +17,7 @@ import { pic } from './icons.js';
 import { words } from './words.js';
 import { CFG } from '../config.js';
 import { statsOn, setStats, playerId } from '../lib/stats.js';
+import { channel, bloodOn, setBlood } from '../lib/channel.js';
 
 const NAME = { hero: 'Luka', ana: 'Ana', pip: 'Pip' };
 // what the tip under the arrow says to tap, for each thing's button
@@ -594,11 +595,13 @@ export function createGuide({ w, hud, scene, getSel, setHold, track, wake, newGa
       <div class="ir"><span class="demo-act">${pic('fire', 20)}<i>Light fire</i></span><span><b>2.</b> Tap a button over what they should use. They walk there and do it.</span></div></div>
       <h3 id="d-statuses">Statuses</h3><p class="d-soft">Under each name on the left. Tap the <b>i</b> on a card for more about that person.</p>
       <div class="d-statuses">${STATUS_HELP.map(([t, c, m]) => `<div><span class="st" style="background:${c}">${t}</span> ${m}</div>`).join('')}</div>
-      <h3 id="d-privacy">Your privacy</h3><p class="d-soft">To learn where players get stuck, the game sends us, its makers, anonymous play statistics:
+      <h3 id="d-blood">Blood</h3><p class="d-soft">A little shows when Luka shoots. Without it, only the snow flies.</p>
+      <button class="d-stats" data-s="blood">Blood: <b>${bloodOn() ? 'On' : 'Off'}</b></button>
+      ${channel.stats ? `<h3 id="d-privacy">Your privacy</h3><p class="d-soft">To learn where players get stuck, the game sends us, its makers, anonymous play statistics:
       a random number for this browser, what happens in the game, and the country. No names, no e-mail, no IP address, and
       nothing is shared or sold. You can turn them off here.</p>
-      <button class="d-stats">Anonymous statistics: <b>${statsOn() ? 'On' : 'Off'}</b></button>
-      <p class="d-soft">This browser's number: <b class="d-id">${playerId()}</b></p>`);
+      <button class="d-stats" data-s="stats">Anonymous statistics: <b>${statsOn() ? 'On' : 'Off'}</b></button>
+      <p class="d-soft">This browser's number: <b class="d-id">${playerId()}</b></p>` : ''}`);
   }
   function render() {
     const body = tab === 'quests' ? questsHtml() : tab === 'help' ? helpHtml() : storyHtml();
@@ -606,9 +609,14 @@ export function createGuide({ w, hud, scene, getSel, setHold, track, wake, newGa
       <div class="d-body">${body}</div><div class="d-foot"><button class="d-new">New game</button><button class="intro-go">Resume</button></div></div>`;
     box.querySelectorAll('.d-tabs button').forEach((b) => b.addEventListener('click', (e) => { stop(e); tab = b.dataset.t; track('diary_tab', { tab }); render(); }));
     box.querySelector('.intro-go').addEventListener('click', (e) => { stop(e); diary.close(); });
-    // (the statistics switch, in Help: 2026-12-22)
-    const st = box.querySelector('.d-stats');
-    if (st) st.addEventListener('click', (e) => { stop(e); setStats(!statsOn()); render(); });
+    // (the switches in Help: the statistics, 2026-12-22; the blood, 2026-12-23. The page stays where it was read to)
+    box.querySelectorAll('.d-stats').forEach((b) => b.addEventListener('click', (e) => {
+      stop(e);
+      if (b.dataset.s === 'blood') { setBlood(!bloodOn()); track('blood', { on: bloodOn() }); } else setStats(!statsOn());
+      const at = box.querySelector('.d-body').scrollTop;
+      render();
+      box.querySelector('.d-body').scrollTop = at;
+    }));
     // (a new game: asked once, the winter now lost with it)
     box.querySelector('.d-new').addEventListener('click', (e) => {
       stop(e);

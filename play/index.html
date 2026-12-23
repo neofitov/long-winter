@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1630">
+  <!-- The Long Winter: the release build (tools/release.mjs) -->
+  <title>The Long Winter</title>
+  <script>
+    // the page opened: sent at once, before any script or model loads, so a visit that leaves while it loads is counted,
+    // CrazyGames' conversion's own first step (2026-12-22, docs/analytics-plan.md); the same rules as src/lib/stats.js:
+    // nothing from local copies or ?playtest unless ?stats=live, nothing once the player has switched it off; the build is
+    // stamped here by tools/release.mjs, with the place it's for (src/channels.js); left out of builds that send nothing
+    (function () {
+      try {
+        var loc = location, local = !loc.hostname || /^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(loc.hostname) || /[?&]playtest\b/.test(loc.search);
+        if (local && !/[?&]stats=live\b/.test(loc.search)) return;
+        var st = localStorage;
+        if (st.getItem('lw.optout') === '1') return;
+        var rid = function () { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); };
+        var uid = st.getItem('lw.uid');
+        if (!uid) { uid = rid(); st.setItem('lw.uid', uid); st.setItem('lw.first', String(Date.now())); window.LW_NEW = true; }
+        window.LW_SID = rid();
+        var d0 = Number(st.getItem('lw.d0')) || Math.floor((Number(st.getItem('lw.first')) || Date.now()) / 86400000);
+        var ch = 'gh', host = local ? 'local' : ch.charAt(0) !== '_' ? ch : /crazygames/i.test(loc.hostname) ? 'cg' : /github\.io$/i.test(loc.hostname) ? 'gh' : 'other';
+        var from = (/[?&]from=([a-z0-9-]{1,20})(?:&|$)/.exec(loc.search) || [])[1];
+        var open = { e: 'page_open', s: 0, host: host }; if (from) open.from = from;
+        var mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
+        var body = JSON.stringify({ uid: uid, sid: window.LW_SID, v: '6a611ed-1223', device: mobile ? 'mobile' : 'desktop',
+          day: Math.max(0, Math.floor(Date.now() / 86400000) - d0), events: [open] });
+        var url = 'https://lw-stats.neofitov.workers.dev/e';
+        if (!(navigator.sendBeacon && navigator.sendBeacon(url, body))) fetch(url, { method: 'POST', body: body, keepalive: true, headers: { 'content-type': 'text/plain' } });
+      } catch (e) { /* storage blocked: no statistics */ }
+    })();
+  </script>
+  <!-- three.js (MIT) is in vendor/three; nothing loads from outside -->
+  <script>
+    // ?playtest and ?silent (simulated players and checks) make no sound at all; ?audible plays all the same (QA's live
+    // sound check; QA 2026-12-02 SOUND-3)
+    if (/[?&](playtest|silent)\b/.test(location.search) && !/[?&]audible\b/.test(location.search)) {
+      window.AudioContext = window.webkitAudioContext = undefined;
+      HTMLMediaElement.prototype.play = function () { this.muted = true; return Promise.resolve(); };
+    }
+  </script>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/build/three.module.min.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b1630; overflow: hidden; touch-action: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    /* (no selecting, no long-press menu, no tap flash, on anything: a long press on an iPhone brought up its magnifying glass:
+       2026-12-22, Oleg) */
+    *, *::before, *::after { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    /* the fog past the view's reach, over the 3D view and under the overlay (2026-12-07) */
+    .visfog { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    /* the snow nearest the eye, in soft shade: the strip under the house read as a flat grey band, "looks unfinished" (four
+       of six opening testers, 2026-12-19) */
+    .groundshade { position: fixed; inset: 0; pointer-events: none;
+      background: linear-gradient(to top, rgba(54, 74, 116, 0.34) 0%, rgba(70, 92, 136, 0.16) 9%, rgba(80, 100, 140, 0) 20%); }
+    .visfog i { position: absolute; top: 0; bottom: 0; display: block; }
+    .hud { position: fixed; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
+    /* (above the frost: the warmth bar matters most when it's cold: QA 2026-12-05b UI note) */
+    .hud-top { position: absolute; z-index: 2; left: 0; right: 0; top: 0; padding: max(10px, env(safe-area-inset-top)) 14px 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    /* (the nights never squeezed: with all seven store chips the chips wrap instead: QA 2026-12-05c UI-1) */
+    /* the household's cards, top left (2026-12-05: This War of Mine's portraits, statuses and bios) */
+    /* (room on the right of the cards for each one's way home: 2026-12-22, Oleg) */
+    .crew { display: flex; flex-direction: column; gap: 4px; align-self: flex-start; padding-right: 42px; flex-shrink: 0; }
+    .pc-home { position: absolute; left: calc(100% + 6px); top: 50%; width: 34px; height: 34px; margin-top: -17px; padding: 0;
+      display: flex; align-items: center; justify-content: center; border-radius: 10px; border: 2.5px solid #b8741c;
+      background: #fff8e6; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); cursor: pointer; pointer-events: auto; touch-action: manipulation; }
+    .pc-home:hover { background: #ffe7a6; }
+    /* (the day and the sky top right, the inventory under them: 2026-12-22, Oleg) */
+    .hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; align-self: flex-start; min-width: 0; }
+    .pcard { display: flex; align-items: center; gap: 6px; background: rgba(10, 20, 45, 0.5); border: 2px solid transparent;
+      border-radius: 14px; padding: 3px 8px 3px 3px; pointer-events: auto; cursor: pointer; min-width: 150px; max-width: 260px; }
+    .pcard.sel { border-color: #ffe08a; background: rgba(40, 34, 20, 0.62); }
+    .por img { width: 44px; height: 44px; border-radius: 50%; background: #3a4660; display: block; object-fit: cover; }
+    .pc-name { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+    /* (the bio's i in the card's top right corner, out of the way: next to a short name it sat in the card's middle, and a
+       tap on the card opened the bio instead of choosing the person: the baseline play test, 2026-12-08) */
+    .pcard { position: relative; padding-right: 24px; }
+    .pc-i { font: italic 700 11px Georgia, serif; width: 15px; height: 15px; border-radius: 50%; background: rgba(255, 255, 255, 0.85);
+      color: #241a14; text-shadow: none; display: inline-flex; align-items: center; justify-content: center;
+      position: absolute; top: 5px; right: 6px; }
+    /* (a finger-sized target round the little i: it was 15 px, the only way to a bio: QA UI-6, 2026-12-22) */
+    .pc-i::after { content: ''; position: absolute; inset: -9px; }
+    .pc-st { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+    .st { font-size: 11px; padding: 1px 6px; border-radius: 8px; color: #fff; text-shadow: none; white-space: nowrap; }
+    .bio { display: none; position: absolute; left: 12px; top: 190px; width: 290px; background: #fff8e6; color: #241a14; text-shadow: none;
+      border: 2px solid #241a14; border-radius: 14px; padding: 10px 12px; pointer-events: auto; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+      /* (over the action buttons: the workbench's Make showed through it, over Luka's skills: a tester, 2026-12-19) */
+      z-index: 6; }
+    .bio.on { display: block; }
+    .bio-top { display: flex; gap: 10px; align-items: center; }
+    .bio-top img { width: 72px; height: 72px; border-radius: 12px; background: #3a4660; object-fit: cover; }
+    .bio-name { font-size: 20px; font-weight: 800; }
+    .bio-age { font-size: 13px; opacity: 0.8; }
+    .bio p { font-size: 13px; line-height: 1.35; margin: 8px 0; }
+    .bio-st div { font-size: 12px; margin: 3px 0; }
+    .bio-ok { opacity: 0.7; }
+    .bio-x { position: absolute; right: 6px; top: 4px; border: none; background: none; font-size: 18px; cursor: pointer; color: #241a14; }
+    /* the inventory, top right: the backpack outside, the house at home */
+    .inv { background: rgba(10, 20, 45, 0.5); border-radius: 14px; padding: 4px 9px 6px; align-self: flex-start; min-width: 90px; }
+    .inv.pack { background: rgba(60, 40, 16, 0.65); }
+    .inv-head { font-size: 16px; margin-bottom: 3px; }
+    .inv-items { display: flex; flex-wrap: wrap; gap: 6px; max-width: 260px; }
+    .cell { display: inline-flex; align-items: center; gap: 3px; font-size: 16px; }
+    .cell.empty { opacity: 0.6; }
+    .cell.broken { opacity: 0.55; filter: grayscale(0.6); }
+    /* (at the top, not halfway down beside the tall column of cards: on a phone held sideways it sat in the middle of the
+       screen: 2026-12-22, Oleg) */
+    .season { display: flex; gap: 14px; font-size: 20px; flex-shrink: 0; white-space: nowrap; align-self: flex-start; }
+    .season b { font-size: 22px; }
+    .season .when { display: flex; align-items: center; gap: 6px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)); }
+    .stores { display: flex; gap: 8px; font-size: 18px; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; min-width: 0; }
+    /* (the sound above the diary, the diary in the corner with the quest chip beside it, low: 2026-12-22, Oleg, "switch the
+       position of the diary icon and the sound icon") */
+    .soundbtn { position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: calc(max(10px, env(safe-area-inset-bottom)) + 50px); z-index: 5;
+      width: 42px; height: 42px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.7); background: rgba(10, 20, 45, 0.5);
+      color: #fff; font-size: 20px; line-height: 1; padding: 0; cursor: pointer; touch-action: manipulation; }
+    .chip { background: rgba(10, 20, 45, 0.45); border-radius: 14px; padding: 3px 9px; }
+    /* narrow screens: the store chips get their own row under the warmth bar and the nights (QA 2026-12-02 UI-1: on a
+       phone held upright they ran off the right edge) */
+    @media (max-width: 600px) {
+      .pcard { min-width: 0; padding: 2px 22px 2px 2px; }
+      .por img { width: 32px; height: 32px; }
+      .pc-name { font-size: 12px; }
+      .st { font-size: 11px; }
+      .hud-top { flex-wrap: wrap; row-gap: 6px; }
+      .stores { order: 3; width: 100%; flex-wrap: wrap; gap: 6px; font-size: 15px; }
+      .chip { padding: 2px 7px; }
+      /* (the day and the weather, smaller, each on its own line if they don't fit side by side: 2026-12-07) */
+      .season { font-size: 15px; gap: 2px 10px; flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
+      .season b { font-size: 16px; }
+    }
+    /* phones, upright or sideways: each card one line, the name and its statuses side by side, a smaller portrait; held
+       sideways the three cards took half the screen's height: 2026-12-22, Oleg, "the character icons and statuses are too
+       large ... make them smaller"; the quest chip smaller too */
+    @media (max-height: 500px), (max-width: 600px) {
+      .crew { gap: 3px; }
+      .pcard { min-width: 0; padding: 2px 24px 2px 2px; border-radius: 11px; }
+      .por img { width: 28px; height: 28px; }
+      /* (the statuses beside the name, wrapping under it inside the card when there are many: four ran out of the card,
+         under the house button, the calendar and the inventory: QA NEEDS2-2, 2026-12-22) */
+      .pc-body { display: flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; min-width: 0; }
+      .pc-name { font-size: 12px; }
+      .pc-st { margin-top: 0; flex-wrap: wrap; gap: 2px 3px; }
+      .st { font-size: 11px; padding: 0 5px; }
+      .pc-i { top: 50%; margin-top: -7.5px; }
+      .inv { padding: 3px 8px 4px; }
+      .inv-head { font-size: 14px; margin-bottom: 1px; }
+      .cell { font-size: 14px; }
+      .crew { padding-right: 34px; }
+      .pc-home { width: 28px; height: 28px; margin-top: -14px; border-radius: 8px; left: calc(100% + 4px); }
+      /* (a 36 px tap area round the small button: QA UI-2, 2026-12-22) */
+      .pc-home::after { content: ''; position: absolute; inset: -4px; }
+      .hud-top { flex-wrap: nowrap; }
+      .inv-items { max-width: 128px; gap: 4px 8px; }
+      .pcard { max-width: 330px; }
+    }
+    /* (upright: the cards leave the right-hand column its room, the inventory two to a row) */
+    @media (max-width: 600px) {
+      .pcard { max-width: calc(100vw - 176px); }
+      .hud-right { flex-shrink: 0; }
+      .inv { min-width: 0; }
+      .inv-items { max-width: 92px; }
+    }
+    @media (max-height: 500px) {
+      .hud-top { padding-top: max(6px, env(safe-area-inset-top)); }
+    }
+    .progress, .bubble, .firemeter, .toast, .act, .build { position: absolute; left: 0; top: 0; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; }
+    .pic { display: block; flex: none; }
+    /* action icons over things Luka can use (tap to go and use it) */
+    /* (a button, square-ish with an amber edge and its word under it, so it can't be taken for someone's wish bubble:
+       2026-12-07, Oleg, "luka has meal bowl wish but his status is Cold only") */
+    .act { width: 38px; height: 38px; border-radius: 10px; padding: 0; border: 2.5px solid #b8741c; background: #fff8e6;
+      display: flex; align-items: center; justify-content: center; pointer-events: auto; cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); touch-action: manipulation; }
+    .act.hot { transform-origin: center; box-shadow: 0 0 0 3px #ffcf5a, 0 2px 8px rgba(0, 0, 0, 0.4); }
+    .act.faded { opacity: 0.55; }
+    /* (the fallen pine regrowing: a bar under its word filling toward the next log: 2026-12-09) */
+    .act .grow { position: absolute; left: 2px; right: 2px; top: 58px; height: 5px; border-radius: 3px; background: rgba(20, 16, 12, 0.55); overflow: hidden; }
+    .act .grow i { display: block; height: 100%; background: #ffcf5a; }
+    .act .cost .short { color: #d23a2a; }
+    .act .cost { position: absolute; right: -12px; top: -9px; display: inline-flex; align-items: center; gap: 1px; font-size: 12px;
+      font-weight: 700; color: #241a14; text-shadow: none; background: #fff8e6; border: 1.5px solid #241a14; border-radius: 9px; padding: 0 3px; }
+    .act .lbl { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 700;
+      color: #fff; background: rgba(36, 26, 20, 0.82); border-radius: 7px; padding: 1px 6px; pointer-events: none; }
+    /* (only a wish can be tapped: Pip's cheer and the cold faces are moods: player test 2026-12-05d) */
+    /* (the bubbles only show: no taps, 2026-12-05, Oleg) */
+    /* the build card */
+    .build { z-index: 3; display: none; pointer-events: auto; background: #fff8e6; color: #241a14; text-shadow: none; border: 2px solid #241a14;
+      border-radius: 14px; padding: 6px 8px 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); width: 156px; }
+    .build.on { display: block; }
+    .build.wide { width: 316px; }
+    .cards { display: flex; gap: 6px; }
+    .build-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+    .build-x { border: none; background: none; font-size: 18px; cursor: pointer; color: #241a14; padding: 0 4px; }
+    .card { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; border: 2px solid #c89a6a;
+      border-radius: 10px; background: #fff; padding: 6px; cursor: pointer; font: inherit; color: inherit; }
+    .card:hover { border-color: #ffb43a; }
+    .card.short { opacity: 0.6; cursor: default; }
+    .card-name { font-weight: 700; font-size: 15px; }
+    .price { display: flex; gap: 10px; font-size: 16px; font-weight: 700; }
+    .price span { display: inline-flex; align-items: center; gap: 3px; }
+    .price .short { color: #d23a2a; }
+    /* the hearth's menu: five actions, three to a row */
+    .build.menu { width: 300px; }
+    .build.menu .cards { flex-wrap: wrap; }
+    .build.menu .card { width: calc((100% - 12px) / 3); padding: 4px 2px; }
+    .build.menu .card-name { font-size: 13px; }
+    .build.menu .price { gap: 4px; font-size: 13px; flex-wrap: wrap; justify-content: center; }
+    .price .makes { color: #6b5a48; font-size: 12px; }
+    .bio-skills { font-size: 14px; margin: 0 0 8px; }
+    /* the amount on the hearth's cards: − n + */
+    .qty { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+    /* (a 28x32 tap area round each small − / +, kept off the number between them: QA UI-2, 2026-12-22) */
+    .qty .q::after { content: ''; position: absolute; inset: -6px -4px; }
+    .qty .q { position: relative; display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 6px;
+      background: #f1e2c4; border: 1.5px solid #c89a6a; font-weight: 700; cursor: pointer; line-height: 1; }
+    .qty .q:hover { border-color: #ffb43a; }
+    .qty .q.off { opacity: 0.35; cursor: default; }
+    .qty b { min-width: 16px; text-align: center; }
+    .card .why { font-size: 11px; font-weight: 700; color: #d23a2a; min-height: 13px; line-height: 13px; }
+    .progress svg { width: 36px; height: 36px; transform: rotate(-90deg); }
+    .progress circle { fill: rgba(10, 20, 45, 0.5); stroke: rgba(255, 255, 255, 0.25); stroke-width: 4; }
+    .progress circle.p { fill: none; stroke: #ffe08a; stroke-dasharray: 94.2; stroke-linecap: round; }
+    .bubble { font-size: 26px; background: rgba(255, 255, 255, 0.92); border-radius: 18px; padding: 2px 8px; text-shadow: none; }
+    /* (a tail down to the person's head: a bubble is what someone says or wants, not a button: 2026-12-07) */
+    .bubble::after { content: ''; position: absolute; left: 20px; bottom: -8px; transform: translateX(-50%); border: 8px solid transparent;
+      border-bottom: 0; border-top-color: rgba(255, 255, 255, 0.92); }
+    .bubble.wish { animation: bob 1.2s ease-in-out infinite; box-shadow: 0 0 14px 4px rgba(255, 224, 138, 0.7); }
+    /* a thought: a short sentence in a cloud, little round puffs down to the head instead of the speech tail (2026-12-07, Oleg) */
+    .bubble.think { font-size: 13px; font-weight: 600; font-style: italic; color: #241a14; width: max-content; max-width: 170px; padding: 5px 11px;
+      line-height: 1.25; border-radius: 18px; white-space: normal; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }
+    .bubble.think::after { left: 16px; bottom: -10px; width: 9px; height: 9px; border: none; border-radius: 50%; transform: none;
+      background: rgba(255, 255, 255, 0.92); }
+    .bubble.think::before { content: ''; position: absolute; left: 10px; bottom: -17px; width: 5px; height: 5px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92); }
+    .bubble.think.flip::after { left: auto; right: 12px; }
+    .bubble.think.flip::before { left: auto; right: 7px; }
+    .firemeter { width: 52px; height: 8px; border-radius: 5px; background: rgba(10, 20, 45, 0.6); border: 1px solid rgba(255, 255, 255, 0.7); overflow: hidden; }
+    .firemeter i { display: block; height: 100%; background: #ff8a2a; }
+    .firemeter.low { animation: pulse 0.7s ease-in-out infinite; }
+    /* the draught by the fire: the wind and how much faster it burns, the meter flickering (2026-12-07) */
+    .firewind { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 2px; font-size: 14px; color: #fff;
+      background: rgba(10, 20, 45, 0.6); border-radius: 9px; padding: 1px 6px 1px 3px; animation: gust 0.9s ease-in-out infinite; }
+    .firemeter.drafty i { animation: pulse 0.45s ease-in-out infinite; background: #ffb43a; }
+    @keyframes gust { 0%, 100% { margin-left: 0; } 50% { margin-left: 4px; } }
+    .frost { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s;
+      background: radial-gradient(ellipse at center, rgba(200, 225, 255, 0) 45%, rgba(200, 225, 255, 0.55) 80%, rgba(235, 245, 255, 0.95) 100%); }
+    .toast { left: 50%; top: 32%; transform: translate(-50%, -50%) scale(0.8); font-size: 44px; opacity: 0; transition: all 0.5s;
+      background: rgba(10, 20, 45, 0.55); border-radius: 22px; padding: 10px 26px; white-space: nowrap; }
+    .toast.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    /* the loading screen and the intro (2026-12-07, Oleg: a loading indicator, and a tutorial with the situation and what to do) */
+    .veil { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; color: #fff;
+      background: radial-gradient(ellipse at 50% 35%, #2c4a78 0%, #142440 60%, #0a1428 100%); transition: opacity 0.5s; }
+    .veil.off { opacity: 0; pointer-events: none; }
+    .veil-in { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+    .veil-title { font-size: 40px; font-weight: 800; letter-spacing: 1px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); }
+    .veil-bar { width: 220px; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+    .veil-bar i { display: block; height: 100%; width: 0; background: #ffcf5a; border-radius: 6px; transition: width 0.2s; }
+    .veil-note { font-size: 15px; opacity: 0.75; }
+    .intro { position: fixed; inset: 0; z-index: 15; display: none; align-items: center; justify-content: center; padding: 12px;
+      background: rgba(10, 20, 45, 0.55); }
+    .intro.on { display: flex; }
+    .intro-in { background: #fff8e6; color: #241a14; text-shadow: none; border: 2px solid #241a14; border-radius: 16px; padding: 16px 20px 18px;
+      max-width: 440px; width: 100%; max-height: 100%; box-sizing: border-box; overflow: auto; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); font-size: 16px; line-height: 1.35; }
+    .intro-in h1 { margin: 0 0 8px; font-size: 24px; }
+    .intro-in p { margin: 0 0 10px; }
+    .intro-people { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+    .ip { display: flex; align-items: center; gap: 10px; }
+    .ip img { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #c89a6a; background: #2c4a78; flex: none; }
+    .ip b { display: block; font-size: 16px; }
+    .ip span { font-size: 14px; color: #5a4a3a; }
+    .intro-rows { display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px; }
+    .ir { display: flex; align-items: center; gap: 12px; }
+    .ir > .pic, .ir > .demo-bubble, .ir > .demo-act, .ir > .demo-card { flex: none; }
+    .ir > .demo-act { margin: 0 8px 14px 10px; }
+    .ir > span:last-child { flex: 1; }
+    .demo-bubble { position: relative; display: inline-flex; align-items: center; background: #fff; border: 1.5px solid #c8b89a; border-radius: 14px;
+      padding: 2px 6px; margin-bottom: 6px; }
+    .demo-bubble::after { content: ''; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); border: 7px solid transparent;
+      border-bottom: 0; border-top-color: #c8b89a; }
+    .demo-act { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px;
+      border: 2.5px solid #b8741c; background: #fff8e6; margin-bottom: 14px; }
+    .demo-act i { position: absolute; top: 31px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-style: normal; font-size: 11px;
+      font-weight: 700; color: #fff; background: rgba(36, 26, 20, 0.82); border-radius: 6px; padding: 0 4px; }
+    .intro-go { display: block; margin: 0 auto; font: inherit; font-weight: 800; font-size: 18px; color: #241a14; background: #ffcf5a;
+      border: 2px solid #241a14; border-radius: 12px; padding: 8px 28px; cursor: pointer; }
+    .intro-go:hover { background: #ffdc80; }
+    /* (the page's button always in sight, at the bottom of a page that scrolls: in small frames Next needed a scroll and
+       Start was half off the bottom: the play tests, 2026-12-08/09) */
+    .intro-foot { position: sticky; bottom: -18px; z-index: 1; background: #fff8e6; padding: 8px 0 18px; margin-bottom: -18px;
+      box-shadow: 0 -12px 12px -2px #fff8e6; }
+    /* the goal, in a line, under the family (2026-12-19, Oleg's yes) */
+    /* (clear of the Start button's fade: it looked faded, half under the button: two testers, 2026-12-19) */
+    .intro-goal { margin: 12px 0 18px; text-align: center; font-weight: 800; font-size: 16px; color: #8a3b2a; }
+    /* the end of what there is for now: Keep playing or New game (2026-12-22, Oleg) */
+    .end-btns { display: flex; justify-content: center; gap: 12px; }
+    .end-btns .intro-go { margin: 0; }
+    .end-new { font: inherit; font-weight: 700; font-size: 16px; color: #6b5a48; background: none; border: 1.5px solid #c89a6a; border-radius: 12px;
+      padding: 8px 18px; cursor: pointer; }
+    .end-new:hover { border-color: #241a14; color: #241a14; }
+    /* the intro as a fairytale (2026-12-07, Oleg: "change storytelling narration to fairytale"): each one's sentence and skills */
+    .tale { font-family: Georgia, 'Times New Roman', serif; font-size: 16px; line-height: 1.45; }
+    .ip .d { display: block; font-size: 13.5px; color: #3a2c20; font-style: italic; font-family: Georgia, serif; }
+    .ip .s { display: block; font-size: 13px; color: #7a5a3a; font-weight: 700; }
+    /* (the story page: wider, the three side by side under the story, so it fits small frames whole, no scroll: the
+       opening's play test, 2026-12-13, the people's cards ran under Start at 800x450 and 960x540) */
+    .intro-in.story { max-width: 660px; }
+    .story .intro-people { flex-direction: row; gap: 12px; margin: 2px 0 10px; }
+    .story .ip { flex: 1 1 0; flex-direction: column; align-items: center; text-align: center; gap: 3px; }
+    .story .ip img { width: 40px; height: 40px; }
+    .story .ip .d { font-size: 12.5px; line-height: 1.3; }
+    .story .ip .s { font-size: 12px; }
+    @media (max-width: 560px) {
+      .story .intro-people { flex-direction: column; }
+      .story .ip { flex-direction: row; text-align: left; }
+    }
+    /* (a phone held sideways, and 800x450: tighter still, to fit 390 high; at 450 the goal line ran under Start: 2026-12-19) */
+    @media (max-height: 480px) {
+      .intro-goal { margin: 6px 0 14px; font-size: 15px; }
+      .intro-in.story { padding: 10px 18px 10px; }
+      .story h1 { font-size: 21px; margin-bottom: 4px; }
+      .story .tale { font-size: 14.5px; line-height: 1.36; margin-bottom: 6px; }
+      .story .intro-people { margin-bottom: 4px; gap: 10px; }
+      .story .ip img { width: 34px; height: 34px; }
+      .story .ip .d { font-size: 12px; line-height: 1.25; }
+      .story .intro-foot { padding: 4px 0 10px; margin-bottom: -10px; bottom: -10px; }
+      .intro { padding: 5px; }
+    }
+    .intro-in h1 + .intro-rows { margin-top: 4px; }
+    .intro-rows + h1 { margin-top: 4px; }
+    .demo-card { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: #fff; background: rgba(40, 34, 20, 0.8);
+      border: 2px solid #ffe08a; border-radius: 11px; padding: 2px 8px 2px 2px; }
+    .demo-card img { width: 22px; height: 22px; border-radius: 50%; background: #2c4a78; }
+    .d-soft { font-size: 13.5px; color: #6b5a48; }
+    /* the diary, the book bottom right (2026-12-07, Oleg: "give option to review the story like a diary that gives you quests") */
+    .diarybtn { bottom: max(10px, env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: center; }
+    .diarybtn.new::after { content: ''; position: absolute; right: -2px; top: -2px; width: 12px; height: 12px; border-radius: 50%;
+      background: #e0566b; border: 2px solid #fff; }
+    .diarybtn.new { animation: gpulse 1.2s ease-in-out infinite; }
+    .diary-in { background: #fbf1d8; display: flex; flex-direction: column; max-height: calc(100% - 8px); }
+    .diary .d-body { overflow: auto; flex: 1; min-height: 0; margin-bottom: 12px; padding-right: 4px; }
+    .diary h3, .g-card h3 { margin: 12px 0 4px; font-size: 15px; color: #8a3b2a; }
+    .d-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .d-tabs button { font: inherit; font-weight: 700; font-size: 15px; border: 2px solid #c89a6a; background: #fff8e6; color: #241a14; border-radius: 10px;
+      padding: 4px 14px; cursor: pointer; }
+    .d-tabs button.on { background: #ffcf5a; border-color: #241a14; }
+    .d-quest { display: flex; align-items: center; gap: 10px; border: 2px solid #e2cfa8; border-radius: 10px; padding: 6px 8px 6px 10px; margin-bottom: 6px; background: #fff8e6; }
+    .d-q { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    /* each quest's Show me: the guide through it (2026-12-07, Oleg) */
+    .d-go { flex: none; display: flex; flex-direction: column; align-items: center; gap: 1px; font: inherit; cursor: pointer; background: #fff2cf;
+      border: 2px solid #b8741c; border-radius: 10px; padding: 3px 6px; color: #241a14; }
+    .d-go i { font-style: normal; font-size: 11px; font-weight: 800; white-space: nowrap; }
+    .d-go:hover { background: #ffe7a6; }
+    .d-go.on { background: #ffcf5a; }
+    .d-quest.now { border-color: #ffb43a; background: #fff2cf; }
+    .d-q span { font-size: 14px; color: #5a4a3a; }
+    .d-done { font-size: 14px; color: #4f7a4f; margin: 2px 0; }
+    .d-statuses div { font-size: 13.5px; margin: 5px 0; line-height: 1.35; }
+    /* the pause menu's buttons at the diary's foot: a new game (asked once) and resume (2026-12-07, Oleg) */
+    .d-foot { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+    .d-foot .intro-go { margin: 0; }
+    .d-new, .d-yes { font: inherit; font-weight: 700; font-size: 15px; color: #241a14; background: #fff8e6; border: 2px solid #b8741c;
+      border-radius: 12px; padding: 8px 16px; cursor: pointer; }
+    .d-new:hover { background: #fff2cf; }
+    .d-yes { background: #e8c4b0; border-color: #8a3b2a; }
+    /* (the statistics switch and the story page's note on it: 2026-12-22) */
+    .d-stats { font: inherit; font-size: 14px; color: #241a14; background: #fff8e6; border: 2px solid #b8741c; border-radius: 12px;
+      padding: 6px 14px; cursor: pointer; min-height: 32px; margin: 2px 0 8px; }
+    .d-stats:hover { background: #fff2cf; }
+    .intro-stats { margin: -8px 0 10px; text-align: center; font-size: 12px; color: #6b5a48; }
+    .d-yes:hover { background: #f0b9a0; }
+    .d-ask { width: 100%; text-align: center; font-weight: 700; color: #8a3b2a; }
+    /* the guide (2026-12-07, Oleg: "point an arrow to ana ... highligh fire button"): its arrow, what to tap, the target lit up,
+       the quest in the panel; it never stops the game nor dims it (2026-12-19, Oleg) */
+    .g-arrow { position: fixed; z-index: 12; left: 0; top: 0; width: 46px; height: 46px; pointer-events: none; display: none;
+      filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.55)); transform-origin: 23px 23px; }
+    .g-arrow.on { display: block; }
+    .g-arrow svg { width: 100%; height: 100%; display: block; animation: gbounce 0.8s ease-in-out infinite; }
+    .g-tip { position: fixed; z-index: 12; left: 0; top: 0; display: none; pointer-events: none; white-space: nowrap; font-size: 15px; font-weight: 800;
+      color: #241a14; background: #ffcf5a; border: 2px solid #241a14; border-radius: 10px; padding: 3px 10px; text-shadow: none; }
+    .g-tip.on { display: block; }
+    .g-hot { box-shadow: 0 0 0 4px #ffcf5a, 0 0 18px 8px rgba(255, 207, 90, 0.85) !important; animation: gpulse 1s ease-in-out infinite; z-index: 3; }
+    .pcard.g-hot { border-color: #ffcf5a; }
+    /* (at the top, under the cards, over the attic: 2026-12-07, Oleg, "first floor hides the characters"; .low: at the bottom
+       while a menu would be under it) */
+    .g-panel { position: fixed; z-index: 11; left: 50%; top: 150px; transform: translateX(-50%); width: min(470px, calc(100% - 20px));
+      display: none; box-sizing: border-box; background: #fff8e6; color: #241a14; border: 2px solid #241a14; border-radius: 14px; padding: 7px 10px 8px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); pointer-events: auto; }
+    .g-panel.on { display: block; }
+    .g-panel.low { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); width: min(470px, calc(100% - 130px)); }
+    .g-story { font-family: Georgia, serif; font-style: italic; font-size: 13.5px; color: #5a4a3a; line-height: 1.35; margin-bottom: 5px;
+      border-bottom: 1px solid #e2cfa8; padding-bottom: 5px; }
+    .g-row { display: flex; align-items: center; gap: 10px; }
+    .g-text { flex: 1; min-width: 0; }
+    .g-title { font-weight: 800; font-size: 16px; }
+    .g-how { font-size: 14px; color: #3a2c20; }
+    .g-n, .d-q em { font-size: 12px; font-weight: 800; font-style: normal; color: #8a5a20; background: #f6e3b8; border-radius: 8px; padding: 0 6px; }
+    .g-skip { flex: none; font: inherit; font-size: 13px; font-weight: 700; color: #6b5a48; background: none; border: 1.5px solid #c89a6a; border-radius: 9px;
+      padding: 4px 8px; cursor: pointer; min-height: 32px; }
+    .g-skip:hover { border-color: #241a14; color: #241a14; }
+    /* the ask after a quest: on to the next (2026-12-07) */
+    .g-btns { flex: none; display: flex; flex-direction: column; gap: 5px; }
+    .g-next { font: inherit; font-size: 14px; font-weight: 800; color: #241a14; background: #ffcf5a; border: 2px solid #241a14; border-radius: 10px;
+      padding: 5px 12px; cursor: pointer; min-height: 32px; }
+    .g-next:hover { background: #ffdc80; }
+    .g-new { margin-top: 3px; }
+    /* the ask after a quest in two parts: the one done, quiet, and the next in its own box with the buttons (2026-12-21, Oleg) */
+    .g-done-head { font-size: 14px; color: #5a4a3a; margin-bottom: 2px; }
+    .g-done .g-story { border-bottom: none; padding-bottom: 0; margin-bottom: 0; }
+    .g-check { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.3px; text-transform: uppercase; color: #fff; background: #4f8a3c;
+      border-radius: 7px; padding: 1px 6px; vertical-align: 1px; }
+    .g-up { display: flex; align-items: center; gap: 10px; margin-top: 8px; background: #ffe7a8; border: 2px solid #d99a2b; border-radius: 11px; padding: 6px 8px; }
+    .g-up-title { font-weight: 800; font-size: 17px; margin: 2px 0 1px; }
+    .g-badge { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.3px; text-transform: uppercase; color: #fff; background: #d0502e;
+      border-radius: 7px; padding: 1px 6px; vertical-align: 1px; }
+    /* the quest now, by the diary, while no guide leads: a tap starts its guide; it pulses while new (2026-12-19, Oleg: "make a
+       stronger indication when quest is available") */
+    .qchip { position: fixed; z-index: 6; right: calc(max(10px, env(safe-area-inset-right)) + 50px); bottom: max(10px, env(safe-area-inset-bottom));
+      height: 42px; max-width: min(300px, calc(100% - 130px)); display: none; align-items: center; gap: 7px; box-sizing: border-box; font: inherit;
+      color: #241a14; background: #fff2cf; border: 2px solid #241a14; border-radius: 21px; padding: 0 14px 0 8px; cursor: pointer; text-shadow: none;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45); touch-action: manipulation; }
+    .qchip.on { display: flex; }
+    .qchip span { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: 1.1; }
+    .qchip em { font-style: normal; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px; color: #8a5a20; }
+    .qchip b { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .qchip svg { flex: none; width: 22px; height: 22px; }
+    .qchip:hover { background: #ffe7a6; }
+    .qchip.fresh { background: #ffcf5a; animation: qglow 1.1s ease-in-out infinite; }
+    .qchip.fresh em { color: #8a2a10; }
+    .qchip.fresh svg { animation: gbounce 0.8s ease-in-out infinite; }
+    /* (a quest done: the same chip by the diary, green, its tick: 2026-12-22, Oleg) */
+    .qchip.donechip.fresh { background: #d9efc9; }
+    .qchip.donechip em, .qchip.donechip.fresh em { color: #2f7a35; }
+    .dc-tick { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #3f8f4f; display: flex; align-items: center; justify-content: center; }
+    /* (centred both ways: the chip's spans are left-aligned columns, and the tick sat to the left: 2026-12-22, Oleg) */
+    .qchip.donechip .dc-tick { flex-direction: row; align-items: center; justify-content: center; }
+    .qchip.donechip .dc-tick svg { display: block; width: 14px; height: 14px; animation: none; }
+    /* (smaller on a phone, in line with the diary beside it: 2026-12-22, Oleg, "the quest icon is too large") */
+    @media (max-height: 500px), (max-width: 600px) {
+      .qchip { height: 36px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 3px); padding: 0 11px 0 7px; gap: 5px; border-radius: 18px; }
+      .qchip em { font-size: 11px; }
+      .qchip b { font-size: 13px; }
+      .qchip svg { width: 18px; height: 18px; }
+    }
+    @keyframes qglow { 0%, 100% { box-shadow: 0 0 0 3px rgba(255, 207, 90, 0.5), 0 3px 10px rgba(0, 0, 0, 0.45); }
+      50% { box-shadow: 0 0 0 7px rgba(255, 207, 90, 0.9), 0 0 22px 8px rgba(255, 190, 60, 0.75); } }
+    /* the guide's drag hand (sliding the view) and the ring on the snow (walking there): 2026-12-07 */
+    /* (out of a menu's way while it's open; drags through it to the view while it asks for one: play test 2026-12-22) */
+    /* (never off a short screen: the road's offer ran off a phone's bottom edge: play test 2026-12-22, Maya) */
+    .g-panel { max-height: calc(100vh - 12px); overflow-y: auto; }
+    .g-panel.away { opacity: 0; pointer-events: none; }
+    .g-panel.pass { pointer-events: none; }
+    .g-panel.pass button { pointer-events: auto; }
+    .g-drag { position: fixed; left: 0; top: 0; z-index: 12; display: none; flex-direction: column; align-items: center; pointer-events: none;
+      filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5)); }
+    .g-drag.on { display: flex; }
+    .g-drag svg { animation: gdrag 1.4s ease-in-out infinite; }
+    .g-drag span { font-weight: 800; font-size: 15px; color: #241a14; background: #ffcf5a; border: 2px solid #241a14; border-radius: 10px; padding: 1px 8px;
+      text-shadow: none; margin-top: 2px; }
+    .g-spot { position: fixed; left: 0; top: 0; z-index: 4; width: 68px; height: 28px; display: none; pointer-events: none; border-radius: 50%;
+      border: 4px solid #ffcf5a; box-shadow: 0 0 14px 4px rgba(255, 207, 90, 0.8); animation: gpulse 1s ease-in-out infinite; box-sizing: border-box; }
+    .g-spot.on { display: block; }
+    @keyframes gdrag { 0% { transform: translateX(50px); opacity: 0; } 15% { opacity: 1; } 70% { transform: translateX(-50px); opacity: 1; } 100% { transform: translateX(-60px); opacity: 0; } }
+    .g-note { position: fixed; z-index: 9; left: 50%; top: 78px; transform: translateX(-50%); display: none; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+      background: rgba(36, 26, 20, 0.9); color: #fff; border-radius: 12px; padding: 6px 14px; font-size: 15px; text-shadow: none; pointer-events: none; }
+    .g-note.on { display: flex; }
+    .g-note.tap { pointer-events: auto; cursor: pointer; border: 2px solid #ffcf5a; }
+    @media (max-width: 600px) {
+      .g-panel { left: 8px; transform: none; width: calc(100% - 16px); padding: 6px 8px; }
+      .g-panel.low { width: calc(100% - 66px); }
+      .g-story { font-size: 12.5px; }
+      .g-title { font-size: 14px; }
+      .g-how { font-size: 12.5px; }
+      .g-up-title { font-size: 15px; }
+      .g-up { margin-top: 6px; padding: 5px 6px; }
+      .g-note { top: 120px; font-size: 13px; }
+    }
+    @keyframes gbounce { 0%, 100% { transform: translateY(-9px); } 50% { transform: translateY(0); } }
+    @keyframes gpulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.18); } }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    @keyframes bob { 0%, 100% { margin-top: 0; } 50% { margin-top: -6px; } }
+    @keyframes shiver { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(2px); } }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
